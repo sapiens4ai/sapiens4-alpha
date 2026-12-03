@@ -14,7 +14,6 @@ import Data.Aeson hiding (pairs)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Lazy as BL
 import Data.Char
-import Data.List (sortOn)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import qualified Data.Text as T
@@ -112,26 +111,18 @@ relayResponse :: Relay -> Int -> Value -> Response
 relayResponse relay code value = responseLBS (mkStatus code "") (relayHeaders relay "application/json") (encode value)
 relayAsset :: Relay -> Request -> IO (Maybe Response)
 relayAsset relay req = do
- let path = TE.decodeUtf8 (rawPathInfo req)
-     platform = T.dropAround (=='/') path
-     platforms = ["ios","android","mac","windows","linux"]
-     entry = platform `elem` platforms || path == "/beta"
- found <- asset (relayRepo relay) (if entry then "/" else path)
- case found of
-  Nothing -> pure Nothing
-  Just (mime,content) -> do
-   updated <- if mime == "text/html" then do
-     let html = T.replace "<body class=" "<body data-remote class=" (TE.decodeUtf8 (BL.toStrict content))
-     pure (BL.fromStrict (TE.encodeUtf8 (if platform `elem` platforms then T.replace "href=\"/manifest.webmanifest\"" ("href=\"/manifest.webmanifest?platform="<>platform<>"\"") html else html)))
-    else if path == "/sw.js" then do
-     assets <- mapM (asset (relayRepo relay)) (["/","/workspace/app.js"] ++ [p | (p,_,_) <- sortOn (\(p,_,_)->p) publicAssets])
-     let version = T.take 16 (hash (BL.toStrict (BL.concat [raw | Just (_,raw) <- assets])))
-     pure (BL.fromStrict (TE.encodeUtf8 (T.replace "sapiens-shell-v1" ("sapiens-shell-"<>version) (TE.decodeUtf8 (BL.toStrict content)))))
-    else if path == "/manifest.webmanifest" then do
-     let selected = lookup "platform" (queryString req) >>= id
-     pure (case fmap TE.decodeUtf8 selected of Just p | p `elem` platforms -> encode (put "start_url" (str ("/"<>p)) (maybe Null id (decode content))); _ -> content)
-    else pure content
-   pure (Just (responseLBS status200 (relayHeaders relay mime) updated))
+ let requested = remoteEntry (TE.decodeUtf8 (rawPathInfo req))
+     selected = lookup "platform" (queryString req) >>= id >>= installTarget . TE.decodeUtf8
+ forM (lookupAsset (remoteRoute requested)) $ \found -> do
+  content <- assetBytes (relayRepo relay) found
+  updated <- case assetRewrite found of
+   ShellPage -> pure (textBody (remoteHtml requested) content)
+   WorkerScript -> do
+    assets <- mapM (asset (relayRepo relay)) workerStampRoutes
+    pure (textBody (stampWorker hash [raw | Just (_,raw) <- assets]) content)
+   InstallManifest -> either (failure 500 . T.pack) pure (installManifest selected content)
+   PlainAsset -> pure content
+  pure (responseLBS status200 (relayHeaders relay (assetMime found)) updated)
 deliveryBatch :: S.Set Int -> Value -> S.Set Int -> (S.Set Int,Maybe Value)
 deliveryBatch live result inflight
  | S.null kept && not (null rows) = (S.fromList (map (int . (`get` "id")) rows),Just result)
