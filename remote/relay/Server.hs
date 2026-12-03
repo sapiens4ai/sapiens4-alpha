@@ -4,6 +4,7 @@ import Types
 import Assets
 import HTTP
 import Crypto
+import qualified Endpoints as E
 import Mailboxes
 import Transport (readFrame)
 import Control.Concurrent
@@ -37,6 +38,7 @@ data Relay = Relay
   , relayAdmin :: Text
   , relayBeta :: Bool
   , relayRepo :: FilePath
+  , relayAppOrigin :: Maybe Text
   , relayPeers :: MVar (M.Map (Text,Text) (Text,WS.Connection))
   , relayCount :: MVar Int
   }
@@ -44,12 +46,14 @@ newRelay :: FilePath -> FilePath -> Text -> Text -> Bool -> IO Relay
 newRelay repo path admin url beta = do
  require (T.length admin >= 32 && T.all isAscii admin) 400 "SAPIENS_RELAY_ADMIN_TOKEN must contain at least 32 ASCII characters"
  approved <- origin (str url)
+ endpoints <- E.readEndpointsAt repo
  clock <- Clock.start
  store <- Migrations.openRelay path `onException` Clock.stop clock
  cleanup <- Clock.subscribe clock (\tick -> when (Clock.every (Clock.seconds 60) tick) (A.transaction store (seconds >>= expire store)))
   `onException` (A.closeStore store `finally` Clock.stop clock)
  let close = cancel cleanup >> (A.closeStore store `finally` Clock.stop clock)
- Relay store clock close approved admin beta repo <$> newMVar M.empty <*> newMVar 0
+ let app = E.appFor (E.builtinRelays endpoints) approved
+ Relay store clock close approved admin beta repo app <$> newMVar M.empty <*> newMVar 0
 data Route = OpenSocket | CheckHealth | LookupCorpora Text | CreateBetaRoom | Mailbox [Text]
 
 route :: Request -> Route
@@ -69,7 +73,9 @@ relayApplication relay req respond = case route req of
    Left (APIError n message) -> respond (jsonResponse n (obj [("error",str message)]))
    Right () -> websocketsOr socketOptions (socketApp relay) (\_ r -> r (jsonResponse 400 (obj [("error",str "WebSocket upgrade required")]))) req respond
  CheckHealth -> respond (jsonResponse 200 (obj [("status",str "ok")]))
- LookupCorpora address -> answer (check >> relayResponse relay 200 <$> lookupAddress (relayDB relay) address)
+ LookupCorpora address -> answer $ do
+  check
+  mapResponseHeaders (++ crossOrigin) . relayResponse relay 200 <$> lookupAddress (relayDB relay) address
  CreateBetaRoom -> answer $ do
   check
   body <- jsonBody 4096
@@ -87,7 +93,9 @@ relayApplication relay req respond = case route req of
     relayResponse relay 200 <$> transact (relayDB relay) (TE.decodeUtf8 (requestMethod req)) segments (Access bearer (relayAdmin relay)) body False
  where
  requestOrigin = lookup hOrigin (requestHeaders req)
- fromRelay = requestOrigin == Just (TE.encodeUtf8 (relayOrigin relay))
+ fromRelay = any trusted requestOrigin
+ trusted value = value == TE.encodeUtf8 (relayOrigin relay) || Just value == fmap TE.encodeUtf8 (relayAppOrigin relay)
+ crossOrigin = ("Vary","Origin") : [("Access-Control-Allow-Origin",allowed) | Just allowed <- [requestOrigin], fromRelay]
  expectedHost = case parseURI (T.unpack (relayOrigin relay)) >>= uriAuthority of Just a -> T.pack (uriRegName a<>uriPort a); _ -> ""
  check = do
   require (lookup hHost (requestHeaders req) == Just (TE.encodeUtf8 expectedHost)) 403 "Unexpected host"
@@ -116,7 +124,7 @@ relayAsset relay req = do
  forM (lookupAsset (remoteRoute requested)) $ \found -> do
   content <- assetBytes (relayRepo relay) found
   updated <- case assetRewrite found of
-   ShellPage -> pure (textBody (remoteHtml requested) content)
+   ShellPage -> pure (textBody (remoteHtml [relayOrigin relay] requested) content)
    WorkerScript -> do
     assets <- mapM (asset (relayRepo relay)) workerStampRoutes
     pure (textBody (stampWorker hash [raw | Just (_,raw) <- assets]) content)

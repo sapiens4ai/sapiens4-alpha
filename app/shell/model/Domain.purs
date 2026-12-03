@@ -475,10 +475,13 @@ workspace value = {tabs:map tab $ D.rows "tabs" value,bookmarks:map bookmark $ D
 workspaces :: Json -> O.Object Workspace
 workspaces = map workspace <<< fromMaybe O.empty <<< toObject
 
-type Invitation = {v :: String, relay :: String, room :: String, token :: String, secret :: String, desktop :: String, expires :: Number, public_id :: String}
+type Invitation =
+  {v :: String, relay :: String, app :: String, room :: String, token :: String, secret :: String, desktop :: String
+  , expires :: Number, public_id :: String}
 
 invitation :: Json -> Invitation
-invitation value = {v:D.s "v" value,relay:D.s "relay" value,room:D.s "room" value,token:D.s "token" value,secret:D.s "secret" value,desktop:D.s "desktop" value,expires:D.n "expires" value,public_id:D.s "public_id" value}
+invitation value = {v:D.s "v" value,relay:D.s "relay" value,app:D.s "app" value,room:D.s "room" value,token:D.s "token" value
+  ,secret:D.s "secret" value,desktop:D.s "desktop" value,expires:D.n "expires" value,public_id:D.s "public_id" value}
 
 data CorporaState = Active | Paused | Archived | OtherCorporaState String
 derive instance eqCorporaState :: Eq CorporaState

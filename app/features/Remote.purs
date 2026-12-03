@@ -72,21 +72,25 @@ base64 input = let value = D.replace "_" "/" $ D.replace "-" "+" input in value 
 invalid :: String
 invalid = "Use the QR from the host corpora’s New Pairing."
 
+rootPath :: String
+rootPath = "/"
+
 type Invitation = X.Invitation
 
 decode :: String -> Either String Invitation
 decode raw = decodeValue (S.trim raw) >>= \value ->
   either (const $ Left invalid) Right $ decodeJson $
-    if D.valid (D.get "public_id" value) then value else D.put "public_id" (D.text "") value
+    foldl (\json key -> if D.valid (D.get key json) then json else D.put key (D.text "") json) value ["public_id","app"]
 
 decodeValue :: String -> Either String Json
 decodeValue value
   | CU.length value > 4096 = Left invalid
   | S.take 1 value == "{" = if D.valid (D.parse value) then Right (D.parse value) else Left invalid
   | D.matches "^https?://" value =
-      let u = Browser.url "https://invalid.local" value in
-      case decodeValue (S.trim $ S.drop 1 $ u.hash) of
-        Right parsed | u.origin == D.s "relay" parsed && u.path == "/" && u.search == "" && u.username == "" && u.password == "" -> Right parsed
+      let u = Browser.url "https://invalid.local" value
+          plainLink = u.path == rootPath && A.all S.null [u.search, u.username, u.password]
+      in case decodeValue (S.trim $ S.drop 1 $ u.hash) of
+        Right parsed | plainLink -> Right parsed
         _ -> Left "Invalid pairing link."
   | otherwise =
       let parts = S.split (S.Pattern ".") (D.replace "\\s" "" value)
@@ -98,7 +102,11 @@ decodeValue value
       else Left invalid
 
 invitationLink :: Invitation -> String
-invitationLink v = v.relay <> "/#" <> S.joinWith "." (["s4", url64 $ B.base64Encode $ v.relay, v.room, v.token, v.secret, url64 $ v.desktop, I.toStringAs (fromMaybe I.decimal (I.radix 36)) (I.floor $ v.expires)] <> if v.public_id == "" then [] else [v.public_id])
+invitationLink v = linkOrigin <> "/#" <> S.joinWith "." (["s4", url64 $ B.base64Encode $ v.relay, v.room, v.token, v.secret
+  , url64 $ v.desktop, expiry] <> if S.null v.public_id then [] else [v.public_id])
+  where
+  linkOrigin = if S.null v.app then v.relay else v.app
+  expiry = I.toStringAs (fromMaybe I.decimal (I.radix 36)) (I.floor $ v.expires)
 
 confirmation :: Json -> Aff String
 confirmation session = do
@@ -151,8 +159,13 @@ invitationError = case _ of
 validateInvitation :: Environment -> Number -> Invitation -> Either InvitationError Unit
 validateInvitation env time value
   | not env.secure = Left InsecureOrigin
-  | value.v /= protocol || value.relay /= env.origin || value.expires <= time || value.expires > time + 259260.0 || not (A.all (D.matches "^[A-Za-z0-9_-]{32,64}$") [value.room,value.token,value.secret]) || B.byteLength value.desktop /= 32 = Left ExpiredInvitation
+  | value.v /= protocol || not (A.elem value.relay (allowedRelays env)) || value.expires <= time
+    || value.expires > time + 259260.0 || not (A.all (D.matches "^[A-Za-z0-9_-]{32,64}$") [value.room,value.token,value.secret])
+    || B.byteLength value.desktop /= 32 = Left ExpiredInvitation
   | otherwise = Right unit
+
+allowedRelays :: Environment -> Array String
+allowedRelays env = maybe [env.origin] (S.split (S.Pattern " ")) (O.lookup "relays" env.body)
 
 invitation :: Invitation -> Aff Transport
 invitation data_ = do
@@ -160,7 +173,8 @@ invitation data_ = do
   time <- (_ / 1000.0) <$> liftEffect B.now
   either (throwError <<< error <<< invitationError) pure $ validateInvitation env time data_
   when (data_.public_id /= "") do
-    result <- toAffE $ B.request ("/api/corpora/" <> B.encodeURI (data_.public_id)) {method: "GET", body: "", headers: D.empty}
+    let address = data_.relay <> "/api/corpora/" <> B.encodeURI data_.public_id
+    result <- toAffE $ B.request address {method: "GET", body: "", headers: D.empty}
     let found = D.parse $ D.s "text" result
     unless (D.n "status" result == 200.0 && D.s "desktop" found == data_.desktop && D.n "expires" found > time) $ throwError $ error "Invitation replaced. Use the latest QR from your host."
   keys <- liftEffect B.keyPair

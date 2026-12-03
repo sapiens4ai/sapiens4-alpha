@@ -25,6 +25,7 @@ import Data.List (sortOn)
 import qualified Data.Set as S
 import qualified Data.Text as T
 import Data.Text (Text)
+import qualified Endpoints as E
 
 
 data Bridge = Bridge
@@ -145,7 +146,11 @@ createPairing b input = modifyMVar (bridgeConfig b) $ \current -> do
   require (T.length value>=32 && T.length value<=64 && T.all (\c -> isAscii c && (isAlphaNum c || c `elem` ("_-"::String))) value) 400 "Invalid relay mailbox"
  secret <- browserToken (bridgeCrypto b)
  expires <- (+fromIntegral pairingTTL) <$> seconds
- let invitation = obj [("v",str protocol),("relay",str relay),("room",get room "room"),("token",get room "phone"),("desktop",str public),("secret",str secret),("expires",toJSON expires),("public_id",str address)]
+ endpoints <- E.readEndpointsAt (repositoryRoot (bridgeService b))
+ let appAddress = E.pairingOrigin (E.builtinRelays endpoints) relay
+     invitation = obj [("v",str protocol),("relay",str relay),("app",str appAddress),("room",get room "room")
+      ,("token",get room "phone"),("desktop",str public),("secret",str secret)
+      ,("expires",toJSON expires),("public_id",str address)]
      config = obj [("relay",str relay),("room",get room "room"),("token",get room "desktop"),("corpora_id",get identity "id"),("private",str private),("public",str public),("secret",str secret),("expires",toJSON expires),("peer",Null),("pending",Null),("invitation",invitation)]
  saveConfig b config
  saveRelay b connection
