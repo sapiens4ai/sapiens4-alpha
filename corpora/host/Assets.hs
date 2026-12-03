@@ -101,13 +101,17 @@ assetRewrite entry
  | assetMime entry == htmlMime = ShellPage
  | otherwise = fromMaybe PlainAsset (lookup (assetRoute entry) [(workerRoute,WorkerScript),(manifestRoute,InstallManifest)])
 
-remoteHtml :: RemoteEntry -> Text -> Text
-remoteHtml requested = installLink requested . T.replace "<body class=" "<body data-remote class="
+remoteHtml :: [Text] -> RemoteEntry -> Text -> Text
+remoteHtml relays requested = installLink requested . T.replace "<body class=" bodyStart
  where
  installLink (InstallEntry target) = T.replace (manifestLink "") (manifestLink ("?platform=" <> installTargetSlug target))
  installLink BetaEntry = id
  installLink (FileEntry _) = id
  manifestLink query = "href=\"" <> manifestRoute <> query <> "\""
+ bodyStart = "<body data-remote data-relays=\"" <> attributeText (T.unwords relays) <> "\" class="
+
+attributeText :: Text -> Text
+attributeText = T.replace "\"" "&quot;" . T.replace "&" "&amp;"
 
 workerStampRoutes :: [Text]
 workerStampRoutes = shellRoute : "/workspace/app.js" : [route | (route,_,_) <- sortOn (\(route,_,_) -> route) publicAssets]
