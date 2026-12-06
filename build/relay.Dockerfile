@@ -11,6 +11,8 @@ COPY build/ ./build/
 COPY corpora/ ./corpora/
 COPY remote/ ./remote/
 COPY app/ ./app/
+COPY migrations/ ./migrations/
+COPY submodules/append4/ ./submodules/append4/
 RUN runghc build/Build.hs
 
 FROM debian:bookworm-slim

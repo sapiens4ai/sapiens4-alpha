@@ -8,7 +8,7 @@
   "whisper": "http://127.0.0.1:8178",
   "guides": {"relay": "https://github.com/sapiens4ai/sapiens4-alpha/blob/main/docs/remote.md"},
   "relays": [
-    {"id": "sapiens-beta", "name": "Sapiens4 beta", "origin": "https://remote-relay.sapiens4.ai", "available": true},
+    {"id": "sapiens-beta", "name": "Sapiens4 beta", "origin": "https://remote-relay.sapiens4.ai", "available": true, "app": "https://5x5sqacptisruh6usxnuivjykq0ycsyo.lambda-url.eu-north-1.on.aws"},
     {"id": "utana-beta", "name": "Utana beta", "origin": "https://remote-relay.utana.group", "available": false}
   ]
 }
