@@ -1,0 +1,14 @@
+cabal-version: 3.0
+name: sapiens-lambda
+version: 0.1.0.0
+build-type: Simple
+
+executable sapiens-lambda
+  default-language: GHC2021
+  default-extensions: OverloadedStrings
+  ghc-options: -Wall -threaded -rtsopts -O1 -Werror=incomplete-patterns -Werror=missing-fields
+  hs-source-dirs: ., ../../corpora/host, ../../corpora/state
+  main-is: Main.hs
+  other-modules: Assets, Endpoints, LambdaConfig
+  build-depends: base >=4.20 && <5, aeson, bytestring, text, directory, filepath,
+    http-client, http-types, cryptohash-sha256, base64-bytestring

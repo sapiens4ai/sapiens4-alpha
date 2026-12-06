@@ -12,6 +12,10 @@
 !app/**
 !license/
 !license/**
+!migrations/
+!migrations/**
+!submodules/append4/
+!submodules/append4/**
 **/node_modules/
 **/.cache/
 **/.build/
