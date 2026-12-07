@@ -6,7 +6,7 @@ namespace Spec.SharedChatVisitor
 
 private def chatConfig : Json :=
   json% {max_members_including_owner: 2, max_message_length: 2000,
-    undelivered_retention_ms: 600000, host_silence_ms: 10000, heartbeat_ms: 2000, new_members_see_history: true}
+    undelivered_retention_ms: 600000, host_silence_ms: 10000, new_members_see_history: true}
 
 private def chatPath (chat : String) : String := "/api/host/chats/" ++ chat
 

@@ -37,9 +37,22 @@ structure Visitor where
   visitorId : HostId
   memberChatIds : List ChatId
 
+inductive HostLink where
+  | connected
+  | disconnected
+  deriving DecidableEq
+
+structure HostLinkState where
+  hostId : HostId
+  hostLink : HostLink
+
 structure ChatPresence where
   chatId : ChatId
-  onlineHostIds : List HostId
+  hostLinks : List HostLinkState
+
+/-<proposition>a host is online for the visitor while its link is connected-/
+def SomeHostOnline (presence : ChatPresence) : Prop :=
+  ∃ linkState ∈ presence.hostLinks, linkState.hostLink = .connected
 
 /-<proposition>a visitor sees only chats it joined-/
 def VisitorReadsOnlyMemberChats (visitor : Visitor) (shownChatId : ChatId) : Prop :=
@@ -58,23 +71,24 @@ def VisitorPostStartsAsDraft (draftsBefore draftsAfter : List Draft) (newDraft :
 
 /-<proposition>no waiting draft is lost while no host is online-/
 def DraftsKeptWhileNoHostOnline (presence : ChatPresence) (draftsBefore draftsAfter : List Draft) : Prop :=
-  let noHostOnline : Prop := presence.onlineHostIds = []
+  let noHostOnline : Prop := ¬ SomeHostOnline presence
   let waitingBefore : List Draft := draftsBefore.filter (fun draft => draft.chatId == presence.chatId && draft.draftState == .waiting)
   let everyDraftKept : Prop := ∀ draft ∈ waitingBefore, draft ∈ draftsAfter
   noHostOnline → everyDraftKept
 
 /-<proposition>waiting drafts go out as soon as a host of the chat is online-/
 def DraftsSentWhenHostOnline (presence : ChatPresence) (waitingDrafts : List Draft) (sentDraftIds : List DraftId) (waitedForTimer : Bool) : Prop :=
-  let hostOnline : Prop := presence.onlineHostIds ≠ []
+  let hostOnline : Prop := SomeHostOnline presence
   let chatDrafts : List Draft := waitingDrafts.filter (fun draft => draft.chatId == presence.chatId)
   let everyDraftSent : Prop := ∀ draft ∈ chatDrafts, draft.draftId ∈ sentDraftIds
   let sentAtOnce : Prop := waitedForTimer = false
   let sendsNow : Prop := everyDraftSent ∧ sentAtOnce
   hostOnline → sendsNow
 
-/-<proposition>drafts go out in the order they were written-/
-def DraftsKeepWritingOrder (sentDrafts : List Draft) : Prop :=
-  let sentOrders : List WritingOrder := sentDrafts.map (fun draft => draft.writingOrder)
+/-<proposition>drafts of one chat go out in the order they were written-/
+def DraftsKeepWritingOrder (chatId : ChatId) (sentDrafts : List Draft) : Prop :=
+  let chatDrafts : List Draft := sentDrafts.filter (fun draft => draft.chatId == chatId)
+  let sentOrders : List WritingOrder := chatDrafts.map (fun draft => draft.writingOrder)
   sentOrders.Pairwise (fun earlier later => earlier < later)
 
 /-<proposition>a draft is confirmed at most once and then leaves the drafts-/

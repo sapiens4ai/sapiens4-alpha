@@ -3,9 +3,9 @@ import Std
 namespace SharedChat
 
 /-
-<?why>let a few people and their sapis share one chat
+<?why>let a few people and their sapis talk in one shared chat
 <?what>members join by invitation messages reach everyone in one order and one lead host runs the sapis
-<?how>the first available host leads passive hosts wait and the relay sees only sealed messages
+<?how>the first available host in line leads passive hosts wait and the relay sees only sealed messages
 -/
 
 abbrev Timestamp := Nat
@@ -33,7 +33,6 @@ structure ChatConfig where
   maxMessageLength : {value : Length // 0 < value}
   undeliveredRetentionMs : {value : Msec // 0 < value}
   hostSilenceMs : {value : Msec // 0 < value}
-  heartbeatMs : {value : Msec // 0 < value ∧ value < hostSilenceMs.val}
   newMembersSeeHistory : Bool
 
 inductive MemberState where
@@ -50,6 +49,7 @@ inductive AuthorKind where
 structure Member where
   hostId : HostId
   isOwner : Bool
+  isVisitor : Bool
   memberState : MemberState
   registeredAtMs : Timestamp
   lastSeenAtMs : Timestamp
@@ -65,18 +65,13 @@ structure ChatMessage where
 
 /-<proposition>a host is silent when no sign of life arrives within the silence time-/
 def HostSilent (config : ChatConfig) (nowMs : Timestamp) (host : Member) : Prop :=
-  host.lastSeenAtMs + config.hostSilenceMs.val ≤ nowMs
+  let silenceDeadlineMs : Timestamp := host.lastSeenAtMs + config.hostSilenceMs.val
+  silenceDeadlineMs ≤ nowMs
 
-/-<proposition>a running joined host sends a sign of life within every heartbeat time-/
-def SignOfLifeWithinHeartbeat (config : ChatConfig) (nowMs lastSignOfLifeMs : Timestamp) (host : Member) (hostRunning : Bool) : Prop :=
-  let joinedAndRunning : Prop := host.memberState = .joined ∧ hostRunning = true
-  let signOfLifeDueMs : Timestamp := lastSignOfLifeMs + config.heartbeatMs.val
-  let signedInTime : Prop := nowMs ≤ signOfLifeDueMs
-  joinedAndRunning → signedInTime
-
-/-<proposition>a host is available when joined and not silent-/
+/-<proposition>a member can lead only as a joined host that is not silent and never as a visitor-/
 def HostAvailable (config : ChatConfig) (nowMs : Timestamp) (host : Member) : Prop :=
-  host.memberState = .joined ∧ ¬ HostSilent config nowMs host
+  let joinedHost : Prop := host.memberState = .joined ∧ host.isVisitor = false
+  joinedHost ∧ ¬ HostSilent config nowMs host
 
 /-<proposition>the first in line is the earliest registered available host with ties to the smaller host id-/
 def FirstInLine (config : ChatConfig) (nowMs : Timestamp) (members : List Member) (candidate : Member) : Prop :=
@@ -93,19 +88,21 @@ def NobodyAvailable (config : ChatConfig) (nowMs : Timestamp) (members : List Me
 
 /-<proposition>both leads are the same host or both are absent-/
 def SameLead (leadBefore leadAfter : Option Member) : Prop :=
-  leadBefore.map (·.hostId) = leadAfter.map (·.hostId)
+  leadBefore.map (fun lead => lead.hostId) = leadAfter.map (fun lead => lead.hostId)
 
 /-<proposition>the chat has exactly one owner-/
 def OneOwner (members : List Member) : Prop :=
-  (members.filter (·.isOwner)).length = 1
+  let owners : List Member := members.filter (fun member => member.isOwner)
+  owners.length = 1
 
 /-<proposition>one membership record per host-/
 def UniqueMemberIdentity (members : List Member) : Prop :=
-  (members.map (·.hostId)).Nodup
+  let hostIds : List HostId := members.map (fun member => member.hostId)
+  hostIds.Nodup
 
 /-<proposition>seated members including the owner stay within the limit-/
 def MembersWithinLimit (config : ChatConfig) (members : List Member) : Prop :=
-  let seatedMembers : List Member := members.filter (·.memberState != .left)
+  let seatedMembers : List Member := members.filter (fun member => member.memberState != .left)
   seatedMembers.length ≤ config.maxMembersIncludingOwner.val
 
 /-<proposition>only the owner joins uninvited-/
@@ -122,7 +119,8 @@ def JoinRequiresMatchingCode (memberBefore memberAfter : Member) (ownerCode join
 
 /-<proposition>an invitation admits at most one host-/
 def InvitationUsedOnce (members : List Member) (invitationId : InvitationId) : Prop :=
-  (members.filter (·.invitationId == some invitationId)).length ≤ 1
+  let admittedByInvitation : List Member := members.filter (fun member => member.invitationId == some invitationId)
+  admittedByInvitation.length ≤ 1
 
 /-<proposition>members go invited to joined or to left-/
 def MemberStateFollowsLifecycle (memberStateBefore memberStateAfter : MemberState) : Prop :=
@@ -153,18 +151,21 @@ def MessageWithinLength (config : ChatConfig) (message : ChatMessage) : Prop :=
 
 /-<proposition>no message appears twice-/
 def DeliveredOnce (memberHistory : List ChatMessage) : Prop :=
-  (memberHistory.map (·.messageId)).Nodup
+  let messageIds : List MessageId := memberHistory.map (fun message => message.messageId)
+  messageIds.Nodup
 
 /-<proposition>everyone keeps the lead order-/
 def SameOrderForEveryone (leadHistory memberHistory : List ChatMessage) : Prop :=
-  let leadSequences : List Sequence := leadHistory.map (·.sequence)
+  let leadSequences : List Sequence := leadHistory.map (fun message => message.sequence)
   let leadNumbersInOrder : Prop := leadSequences = List.range leadHistory.length
   let memberKeepsLeadOrder : Prop := memberHistory.Sublist leadHistory
   leadNumbersInOrder ∧ memberKeepsLeadOrder
 
 /-<proposition>undelivered messages are kept within retention-/
 def UndeliveredKeptWithinRetention (config : ChatConfig) (nowMs storedAtMs : Timestamp) (messageKeptForMember : Bool) : Prop :=
-  nowMs < storedAtMs + config.undeliveredRetentionMs.val → messageKeptForMember = true
+  let withinRetention : Prop := nowMs < storedAtMs + config.undeliveredRetentionMs.val
+  let messageKept : Prop := messageKeptForMember = true
+  withinRetention → messageKept
 
 /-<proposition>eligible members online within retention get every message-/
 def EventuallyDelivered (config : ChatConfig) (acceptedAtMs onlineAtMs : Timestamp) (memberWhenAccepted memberNow : Member) (delivered : Bool) : Prop :=
@@ -179,7 +180,8 @@ def EventuallyDelivered (config : ChatConfig) (acceptedAtMs onlineAtMs : Timesta
 
 /-<proposition>at most one lead at a time-/
 def AtMostOneLead (members : List Member) (holdsLead : Member → Bool) : Prop :=
-  (members.filter holdsLead).length ≤ 1
+  let leaders : List Member := members.filter holdsLead
+  leaders.length ≤ 1
 
 /-<proposition>no available host means no lead-/
 def NoLeadWhenAllOffline (config : ChatConfig) (nowMs : Timestamp) (members : List Member) (lead : Option Member) : Prop :=
@@ -204,11 +206,15 @@ def LeadTermRises (leadBefore leadAfter : Option Member) (termBefore termAfter :
 
 /-<proposition>an action carrying an older lead term is refused-/
 def StaleTermRefused (currentTerm actionTerm : LeadTerm) (actionAccepted : Bool) : Prop :=
-  actionTerm < currentTerm → actionAccepted = false
+  let staleAction : Prop := actionTerm < currentTerm
+  let actionRefused : Prop := actionAccepted = false
+  staleAction → actionRefused
 
 /-<proposition>lead changes keep confirmed history-/
 def ConfirmedHistoryPreserved (leadBefore leadAfter : Option Member) (confirmedBefore confirmedAfter : List ChatMessage) : Prop :=
-  ¬ SameLead leadBefore leadAfter → confirmedBefore.IsPrefix confirmedAfter
+  let leadChanged : Prop := ¬ SameLead leadBefore leadAfter
+  let historyKept : Prop := confirmedBefore.IsPrefix confirmedAfter
+  leadChanged → historyKept
 
 /-<proposition>passive hosts report and store only after lead confirmation-/
 def PassiveWaitsForLead (hostId leadHostId : HostId) (leadConfirmed reportedSent storedBeforeConfirmation : Bool) : Prop :=
@@ -220,8 +226,8 @@ def PassiveWaitsForLead (hostId leadHostId : HostId) (leadConfirmed reportedSent
 
 /-<proposition>a mentioned sapi replies to every joined member-/
 def MentionedSapiRepliesToAll (members : List Member) (sapiMentioned replyProduced : Bool) (replyRecipients : List HostId) : Prop :=
-  let joinedMembers : List Member := members.filter (·.memberState == .joined)
-  let joinedHostIds : List HostId := joinedMembers.map (·.hostId)
+  let joinedMembers : List Member := members.filter (fun member => member.memberState == .joined)
+  let joinedHostIds : List HostId := joinedMembers.map (fun member => member.hostId)
   let mentioned : Prop := sapiMentioned = true
   let replied : Prop := replyProduced = true
   let everyJoinedReceives : Prop := ∀ hostId ∈ joinedHostIds, hostId ∈ replyRecipients

@@ -6,7 +6,7 @@ namespace Spec.SharedChat
 
 private def chatConfig (seats silenceMs : Nat) (historyShared : Bool) : Json :=
   json% {max_members_including_owner: $(seats), max_message_length: 2000,
-    undelivered_retention_ms: 600000, host_silence_ms: $(silenceMs), heartbeat_ms: 2000, new_members_see_history: $(historyShared)}
+    undelivered_retention_ms: 600000, host_silence_ms: $(silenceMs), new_members_see_history: $(historyShared)}
 
 private def chatPath (chat : String) : String := "/api/host/chats/" ++ chat
 
