@@ -9,6 +9,6 @@ executable sapiens-lambda
   ghc-options: -Wall -threaded -rtsopts -O1 -Werror=incomplete-patterns -Werror=missing-fields
   hs-source-dirs: ., ../../corpora/host, ../../corpora/state
   main-is: Main.hs
-  other-modules: Assets, Endpoints, LambdaConfig
-  build-depends: base >=4.20 && <5, aeson, bytestring, text, directory, filepath,
+  other-modules: Assets, Endpoints, RemoteApp
+  build-depends: base >=4.20 && <5, aeson, bytestring, containers, text, directory, filepath,
     http-client, http-types, cryptohash-sha256, base64-bytestring
